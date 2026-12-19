@@ -29,18 +29,32 @@ const connection = snowflake.createConnection({
   role: process.env.SNOWFLAKE_ROLE || undefined
 });
 
+let connectionPromise;
+
 function connect() {
-  return new Promise((resolve, reject) => {
-    connection.connect((err, conn) => err ? reject(err) : resolve(conn));
-  });
-}
-function execute(sqlText, binds = []) {
-  return new Promise((resolve, reject) => {
-    connection.execute({
-      sqlText, binds,
-      complete: (err, stmt, rows) => err ? reject(err) : resolve(rows || [])
+  if (!connectionPromise) {
+    connectionPromise = new Promise((resolve, reject) => {
+      connection.connect((err, conn) => {
+        if (err) reject(err);
+        else resolve(conn);
+      });
     });
-  });
+  }
+
+  return connectionPromise;
+}
+
+function execute(sqlText, binds = []) {
+  return connect().then(() => new Promise((resolve, reject) => {
+    connection.execute({
+      sqlText,
+      binds,
+      complete: (err, stmt, rows) => {
+        if (err) reject(err);
+        else resolve(rows || []);
+      }
+    });
+  }));
 }
 const allowedTypes = new Set(["Lost", "Found"]);
 const allowedCategories = new Set(["Electronics", "Accessories", "Books & Notes", "ID & Cards", "Bags", "Other"]);
@@ -117,15 +131,23 @@ app.patch("/api/items/:id/return", async (req, res) => {
   }
 });
 
-const port = Number(process.env.PORT || 3000);
-connect().then(() => {
-  console.log("Connected to Snowflake.");
-  app.listen(port, () => console.log(`CampusConnect running at http://localhost:${port}`));
-}).catch(err => {
-  console.error("Could not connect to Snowflake:");
-  console.error("Message:", err.message);
-  console.error("Code:", err.code);
-  console.error("SQL State:", err.sqlState);
-  console.error("Stack:", err.stack);
-  process.exit(1);
-});
+// Export Express app for Vercel
+module.exports = app;
+
+// Start local server when running npm start
+if (require.main === module) {
+  const port = Number(process.env.PORT || 3000);
+
+  connect()
+    .then(() => {
+      console.log("Connected to Snowflake.");
+
+      app.listen(port, () => {
+        console.log(`CampusConnect running at http://localhost:${port}`);
+      });
+    })
+    .catch(err => {
+      console.error("Could not connect to Snowflake:", err.message);
+      process.exit(1);
+    });
+}
